@@ -90,14 +90,18 @@ update_recorded() {
     bash "$SCRIPT_DIR/git-init-submodules.sh" "$toplevel" "$@"
 }
 
-# Resets the checked out branch to FETCH_HEAD when the two share no commit,
-# i.e. the upstream history got rewritten. The old branch stays as a backup.
-adopt_rewritten_branch() {
+# Checks out the local branch. When it shares no commit with FETCH_HEAD (the
+# upstream history got rewritten), it is reset to FETCH_HEAD instead, without
+# checking out the old history first, and the old branch stays as a backup.
+checkout_branch() {
     local name="$1" path="$2" branch="$3" rc=0 backup
 
-    git -C "$path" merge-base HEAD FETCH_HEAD > /dev/null || rc=$?
+    git -C "$path" merge-base "refs/heads/$branch" FETCH_HEAD > /dev/null || rc=$?
     case "$rc" in
-        0) return 0 ;;
+        0)
+            git -C "$path" checkout --quiet "$branch"
+            return 0
+            ;;
         1) ;;
         *) die "$name: git merge-base failed in $path" ;;
     esac
@@ -108,7 +112,7 @@ adopt_rewritten_branch() {
         die "$name: origin/$branch got rewritten and $path has local changes, commit or stash them and retry"
 
     backup="backup/$branch-$(date +%Y%m%d-%H%M%S)"
-    git -C "$path" branch "$backup"
+    git -C "$path" branch "$backup" "refs/heads/$branch"
     git -C "$path" checkout --quiet -B "$branch" FETCH_HEAD
     log "$name: origin/$branch got rewritten, $branch reset to it, the old one kept as $backup"
 }
@@ -120,8 +124,7 @@ sync_submodule() {
     if [[ -n "$branch" ]]; then
         git -C "$path" fetch --quiet origin "$branch"
         if git -C "$path" show-ref --verify --quiet "refs/heads/$branch"; then
-            git -C "$path" checkout --quiet "$branch"
-            adopt_rewritten_branch "$name" "$path" "$branch"
+            checkout_branch "$name" "$path" "$branch"
         else
             git -C "$path" checkout --quiet -b "$branch" --track "origin/$branch"
         fi

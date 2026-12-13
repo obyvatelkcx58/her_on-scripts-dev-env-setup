@@ -166,6 +166,32 @@ rewrite() {
     assert_equal "$(git -C work/child for-each-ref --format='%(objectname)' refs/heads/backup/)" "$old"
 }
 
+@test "git-sync-submodules.sh: resets a rewritten branch without checking out its old history first" {
+    repo leaf
+    repo child
+    repo super
+    git -C super submodule add -q -b master "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q super work
+    "$SCRIPTS/git-sync-submodules.sh" work > /dev/null
+    # child's new history brings a submodule its old one doesn't have, super records it.
+    rewrite child
+    git -C child submodule add -q -b master "$PWD/leaf" leaf
+    git -C child commit -q -m "add leaf"
+    git -C super/child fetch -q origin
+    git -C super/child checkout -q --detach origin/master
+    git -C super commit -q -am "bump child"
+    git -C work pull -q
+    git -C work submodule update -q --init --recursive --checkout child
+
+    run "$SCRIPTS/git-sync-submodules.sh" work
+    assert_success
+    refute_output --partial "unable to rmdir"
+    assert_line --partial "the old one kept as backup/master-"
+    assert_equal "$(git -C work/child rev-parse HEAD)" "$(git -C child rev-parse HEAD)"
+    assert [ -f work/child/leaf/file ]
+}
+
 @test "git-sync-submodules.sh: checks out the branch tip when the recorded commit is gone" {
     repo child
     repo super
