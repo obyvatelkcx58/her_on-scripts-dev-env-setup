@@ -1,0 +1,36 @@
+default_install_hook_types:
+  - pre-commit
+  - commit-msg
+  - pre-push
+  - post-merge
+  - post-checkout
+default_language_version:
+    python: "3"
+exclude: ^(\.dev/.*|\.git/.*|\.idea/.*|\.man/.*|\.vscode(/.*)?$|target/.*|\.gitignore$|.*lock$|CHANGELOG.*|LICENSE.*|README.*|.*\.(md|rst|txt|png|jpg|jpeg|gif|svg|ico|pdf|zip|tar|gz|bz2|xz)$)
+repos:
+- repo: https://github.com/pre-commit/pre-commit-hooks
+  rev: v5.0.0
+  hooks:
+  - id: check-case-conflict
+  - id: check-json
+  - id: check-shebang-scripts-are-executable
+  - id: check-toml
+  - id: check-xml
+  - id: check-yaml
+  - id: end-of-file-fixer
+  - id: mixed-line-ending
+    args: ["--fix=lf"]
+  - id: no-commit-to-branch
+    args: ["--branch", "main", "--branch", "develop", "--branch", "master"]
+  - id: trailing-whitespace
+- repo: https://github.com/commitizen-tools/commitizen
+  rev: v4.1.0
+  hooks:
+  - id: commitizen
+    stages:
+    - commit-msg
+- repo: https://github.com/zricethezav/gitleaks
+  rev: v8.19.2
+  hooks:
+  - id: gitleaks
+    stages: [pre-push]

@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.1] - 2026-12-13
+
+### Added
+
+- `git-changelog.py`: generates a changelog with git-cliff, grouped by the version stored in a file (plain `version` file or a TOML key such as `workspace.package.version` in `Cargo.toml`) at each commit instead of tags, so it works with parallel release branches. With `--release-commit` the changes are listed under the version CI released them in. No Unreleased section: hand-written notes are moved below the version that releases them. Default config `scripts/git/cliff.toml` (merged pull requests as entries), a repository's own `cliff.toml` wins.
+- `git-dir-identity.sh`: gives every repository under the given folders (recursively) a git identity of its own, e.g. a private GitHub account next to the global company one: name / email, an SSH key used for pull / push and commit signing, HTTPS credentials kept apart from the global ones. Re-runs change only what differs; global settings, other `includeIf` entries and repository settings stay untouched. `--status`, `--check` (SSH login as the right account, email and remote access of each repository), `--remove`, `--dry-run`.
+- `git-lfs-split-big.sh`, `git-lfs-force-push.sh`, `git-lfs-join-big.sh`: files bigger than `SPLIT_SIZE` split into LFS-tracked parts, LFS objects pushed first (retried, already uploaded ones skipped) over HTTP/1.1, originals rebuilt and verified against their `.sha256` after checkout.
+- `git-remove-submodule.sh`: fully removes a git submodule (deinit, `.gitmodules`, `.git/modules`), commits the removal and pushes with `--force-with-lease`.
+- `git-repos-status.sh`: one line per git repository directly under a folder with its branch and what is not committed or pushed yet. `--fetch` fetches them first (in parallel, never prompting for a password), `--dirty-only` leaves out the clean ones.
+- `git-sync-submodules.sh`: recursively checks out every submodule on the `branch` configured in `.gitmodules` and pulls it, including nested submodules added on a parent's branch tip; tag-pinned submodules stay untouched. `--no-recursive`.
+- `make-help.sh`: prints the Makefile targets documented with a `##` comment, sorted and wrapped to the terminal width.
+- `perms.sh`: makes `.sh`, `.ps1`, `.lua`, `.js`, `.ts` and `.py` files executable and converts CRLF to LF, skipping `.git`, build output, submodules and nested repositories.
+- `wrap-stderr.sh`: runs a command and, when it fails, prints its last `TAIL_N` stderr lines once again.
+- `dev`: bats tests of the scripts (`make test`; bats-core, bats-support and bats-assert as submodules under `tests/bats`), shellcheck (`make lint`), pre-commit hooks (commitizen, gitleaks), `.editorconfig`, `.gitattributes`.

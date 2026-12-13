@@ -1,0 +1,6 @@
+# Included by `make git-config` (include.path in .git/config).
+# Azure DevOps asks for LFS uploads with "Transfer-Encoding: chunked", which
+# HTTP/2 does not have. Over HTTP/2, uploads of files over about 100 MB fail
+# with HTTP 413 or 503. HTTP/1.1 works.
+[http]
+	version = HTTP/1.1

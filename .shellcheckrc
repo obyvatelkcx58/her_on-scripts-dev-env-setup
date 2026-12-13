@@ -1,0 +1,5 @@
+# As make lint runs it (shellcheck -x), also for editors: follow the sourced
+# files, scripts/common.sh among them.
+external-sources=true
+source-path=SCRIPTDIR
+source-path=SCRIPTDIR/..

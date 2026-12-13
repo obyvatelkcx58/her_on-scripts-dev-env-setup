@@ -1,0 +1,57 @@
+# Default git-cliff configuration of git-changelog.py, used for repositories without their own
+# cliff.toml. git-cliff classifies and filters the commits, git-changelog.py lists them under the
+# versions releasing them: only the header is rendered from here.
+# https://git-cliff.org/docs/configuration
+
+[changelog]
+header = """
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The categories are based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each change is
+listed under the first version that released it, there is no Unreleased section. Release tags are
+not used because they do not work with parallel release branches.
+
+`make changelog` generates the version headings and their `###` lists from merged pull requests,
+prefixed with the component given as the scope of the pull request title, e.g. `feat(pv): ...`.
+Write hand-written notes (breaking changes, migration guidance, platform availability) as bullets
+right below the heading of the version released next, add it when missing: `make changelog` keeps
+every note below the version that releases it. Notes below released versions stay where they are.
+"""
+body = ""
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+protect_breaking_commits = true
+filter_commits = true
+ignore_tags = ".*"
+topo_order = true
+topo_order_commits = true
+sort_commits = "newest"
+
+# Merged Azure DevOps pull requests are the unit of the generated entries, their branch commits are
+# omitted. A title is classified by its conventional commit type, branch name prefix or first word.
+commit_preprocessors = [
+    { pattern = '(?is)^(Merged PR [0-9]+:\s*)\[[^\]]*\]\s*', replace = "${1}" },
+    { pattern = '(?is)^Merged PR [0-9]+:\s*(?:(?:build|chore|ci|docs?|style|test)(?:\([^)]*\))?!?:|(?:build|chore|ci|docs?|style|test)/|(?:[a-z]+/)?(?:bump\b|deps? update\b|updated? (?:ci|cicd|contributing|docs?|makefile|pipelines?|readme)\b)).*$', replace = "prskip: maintenance" },
+    { pattern = '(?is)^Merged PR [0-9]+:\s*feat(\([^)]*\))?(!?):\s*', replace = "prfeat${1}${2}: " },
+    { pattern = '(?is)^Merged PR [0-9]+:\s*fix(\([^)]*\))?(!?):\s*', replace = "prfix${1}${2}: " },
+    { pattern = '(?is)^Merged PR [0-9]+:\s*(?:perf|refactor)(\([^)]*\))?(!?):\s*', replace = "prchange${1}${2}: " },
+    { pattern = '(?is)^Merged PR [0-9]+:\s*feature/\s*', replace = "prfeat: " },
+    { pattern = '(?is)^Merged PR [0-9]+:\s*(?:bug|hot)?fix/\s*', replace = "prfix: " },
+    { pattern = '(?is)^Merged PR [0-9]+:\s*((?:add(?:ed)?|create(?:d)?|implement(?:ed)?|introduce(?:d)?|migrate(?:d)?|support(?:ed)?)\b.*)$', replace = "prfeat: ${1}" },
+    { pattern = '(?is)^Merged PR [0-9]+:\s*((?:correct(?:ed)?|fix(?:ed)?|prevent(?:ed)?)\b.*)$', replace = "prfix: ${1}" },
+    { pattern = '(?is)^Merged PR [0-9]+:\s*(.*)$', replace = "prchange: ${1}" },
+    { pattern = '(?is)^Merge pull request [0-9]+ from feature/(\S+) into \S+.*$', replace = "prfeat: ${1}" },
+    { pattern = '(?is)^Merge pull request [0-9]+ from (\S+) into \S+.*$', replace = "prchange: ${1}" },
+    { pattern = '\s+\[(?:skip ci|ci skip)\]', replace = "" },
+]
+
+commit_parsers = [
+    { message = '^prfeat', group = "Added" },
+    { message = '^prfix', group = "Fixed" },
+    { message = '^prchange', group = "Changed" },
+    { message = '^.*', skip = true },
+]

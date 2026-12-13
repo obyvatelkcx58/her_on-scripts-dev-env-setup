@@ -1,0 +1,91 @@
+# her_on-scripts-dev-env-setup
+
+Mostly shell, python dev helper scripts to setup dev environment anytime, anywhere. Written with idempotency in mind and mine :) (and who knows maybe other devs/agents) convenience..
+
+## Introduction
+
+This project keeps generic, script or shell helper scripts (git, unix, etc) used across repositories, both by developers on their local machines and by CI build agents.
+
+Unlike [her_on-scripts-dev-rust-env-setup](https://github.com/obyvatelkcx58/her_on-scripts-dev-rust-env-setup), there is nothing Rust specific here. Scripts should work for any repository: Rust, Python, Node, Deno, Lua, Yocto/PetaLinux, docs-only etc.
+
+Not meant to store any CI templates.
+
+> This project is meant to be referenced in other repositories as git submodule or the scripts can be called directly from a local clone.
+
+## Contributing
+
+Contribution rules and project workflow notes live in [CONTRIBUTING.md](CONTRIBUTING.md). AI agents should read [AGENTS.md](AGENTS.md) as well.
+
+## TL;DR
+
+| Script                                | Scope         | Description                                                                                                                                          |
+|---------------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `scripts/git/git-changelog.py`        | **DEV**       | Generates a changelog with git-cliff by the version in a file at each commit, not tags. Default config next to it, a repo's own cliff.toml wins.     |
+| `scripts/git/git-dir-identity.sh`     | **DEV**       | Gives repositories under given folders (recursively) a git identity of their own: name/email, SSH key, signing. Re-runnable, other config untouched. |
+| `scripts/git/git-lfs-force-push.sh`   | **DEV**       | Pushes LFS objects first (retried, already uploaded ones are skipped), then the branch, over HTTP/1.1. Refuses LFS objects bigger than `SPLIT_SIZE`. |
+| `scripts/git/git-lfs-join-big.sh`     | **DEV \| CI** | Rebuilds files split by `git-lfs-split-big.sh` from `<file>.part-NN` and verifies them against `<file>.sha256`. Meant for post-checkout/merge hooks. |
+| `scripts/git/git-lfs-split-big.sh`    | **DEV**       | Splits files bigger than `SPLIT_SIZE` (default 1G) into LFS-tracked `<file>.part-NN` + `<file>.sha256`, ignores the original and stages the result.  |
+| `scripts/git/git-remove-submodule.sh` | **DEV**       | Fully removes a git submodule (deinit, `.gitmodules`, `.git/modules`), commits the removal and pushes the current branch with `--force-with-lease`.  |
+| `scripts/git/git-repos-status.sh`     | **DEV**       | Prints branch and uncommitted/unpushed changes (files, commits ahead/behind) of each git repo directly under a folder, optionally fetched first.     |
+| `scripts/git/git-sync-submodules.sh`  | **DEV \| CI** | Recursively checks out every submodule on the `branch` configured in `.gitmodules` and pulls it. Submodules pinned via `tag` are left untouched.     |
+| `scripts/unix/make-help.sh`           | **DEV**       | Prints Makefile targets documented with a `##` comment, sorted and wrapped to the terminal width. Meant to back a `make help` target.                |
+| `scripts/unix/perms.sh`               | **DEV \| CI** | Makes `.sh`, `.ps1`, `.lua`, `.js`, `.ts` and `.py` files executable, converts CRLF to LF. Skips `.git`, `build`, `dist`, `target` and submodules.   |
+| `scripts/unix/wrap-stderr.sh`         | **CI**        | Runs given command and, when it fails, prints the last `TAIL_N` (default 200) stderr lines once again so the root cause is visible in CI logs.       |
+
+Every script prints its usage with `-h` / `--help` (except `wrap-stderr.sh` which passes all arguments to the wrapped command and `git-lfs-*.sh` which describe their usage in the header comment).
+
+## Getting Started
+
+Runtime deps:
+- bash
+- git
+- git-lfs (`git-lfs-*.sh` only)
+- openssh-client (`git-dir-identity.sh` only)
+- GNU coreutils (`git-lfs-*.sh` rely on `numfmt`, `split`, `sha256sum` and `stat -c`)
+- dos2unix (`perms.sh` only)
+- python3 3.11+ and git-cliff (`git-changelog.py` only)
+- optional: shellcheck
+
+Examples:
+
+```bash
+# sync all submodules of the current repo to their configured branches
+./scripts/git/git-sync-submodules.sh
+
+# fetch every repository in ~/Projects, then print branch and uncommitted/unpushed changes of the dirty ones
+./scripts/git/git-repos-status.sh --fetch --dirty-only ~/Projects
+
+# commit / push as a private GitHub account in ~/src/private and ~/src/oss (recursively),
+# the global (company) identity everywhere else; re-run with other folders to change the list
+./scripts/git/git-dir-identity.sh --name jdoe --email 12345678+jdoe@users.noreply.github.com \
+    --ssh-key ~/.ssh/id_ed25519_jdoe ~/src/private ~/src/oss
+# does it work: SSH login as jdoe, email and remote access of each repository there
+./scripts/git/git-dir-identity.sh --check
+
+# remove submodule and push the change (be aware it pushes!)
+./scripts/git/git-remove-submodule.sh . third_party/foo
+
+# split files bigger than 500M into LFS parts, push them, rebuild originals after clone
+SPLIT_SIZE=500M ./scripts/git/git-lfs-split-big.sh
+./scripts/git/git-lfs-force-push.sh origin HEAD:feature/foo
+./scripts/git/git-lfs-join-big.sh
+
+# print version of this repository used as submodule
+cat ./version
+
+# fix permissions and line endings, skip given folder
+./scripts/unix/perms.sh --use-cwd --skip third_party
+
+# re-print last 50 stderr lines once the command fails
+TAIL_N=50 ./scripts/unix/wrap-stderr.sh make ci
+```
+
+## Tests
+
+`make lint` runs shellcheck on `scripts/*/*.sh` and `tests/*.bats`, `make test` runs the bats tests in `tests/*.bats` (scripts run against throwaway git repositories).
+
+bats-core, bats-support and bats-assert are git submodules under `tests/bats`, pinned to tags. They are marked `update = none` in `.gitmodules`, so recursive submodule updates in repositories using this one as a submodule skip them; `make test` checks them out via `make bats-init`.
+
+## License
+
+[Apache License 2.0](LICENSE)

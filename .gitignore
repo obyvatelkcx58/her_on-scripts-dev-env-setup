@@ -1,0 +1,17 @@
+debug/
+out/
+output/
+target/
+bin/
+obj/
+.idea/**
+.sonarwork/**
+.tmp/**
+/.ide/
+**/*.pem
+**/*.srl
+**/*.pfx
+**/*.key
+.codex
+logs/**
+*.log

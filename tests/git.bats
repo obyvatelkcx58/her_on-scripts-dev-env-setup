@@ -1,0 +1,365 @@
+#!/usr/bin/env bats
+
+setup() {
+    load bats/bats-support/load
+    load bats/bats-assert/load
+
+    # Tests neither read nor modify the developer's git config. Submodules are cloned from
+    # local paths, which git refuses by default.
+    export GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig" GIT_CONFIG_NOSYSTEM=1
+    git config --global user.name bats
+    git config --global user.email bats@localhost
+    git config --global init.defaultBranch master
+    git config --global protocol.file.allow always
+
+    SCRIPTS="$BATS_TEST_DIRNAME/../scripts/git"
+    cd "$BATS_TEST_TMPDIR" || return
+}
+
+commit() {
+    echo "$2" > "$1/file"
+    git -C "$1" add file
+    git -C "$1" commit -q -m "$2"
+}
+
+repo() {
+    git init -q "$1"
+    commit "$1" init
+}
+
+lfs_repo() {
+    git init -q repo
+    echo '*.part-[0-9][0-9] filter=lfs diff=lfs merge=lfs -text' > repo/.gitattributes
+    git -C repo add .gitattributes
+    git -C repo commit -q -m init
+    seq 1000 > repo/big.txt
+}
+
+@test "git-sync-submodules.sh: checks out the configured branch and pulls it" {
+    repo child
+    repo super
+    git -C super submodule add -q -b master "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q super work
+    "$SCRIPTS/git-sync-submodules.sh" work > /dev/null
+    commit child v2
+
+    run "$SCRIPTS/git-sync-submodules.sh" work
+    assert_success
+    assert_equal "$(git -C work/child rev-parse --abbrev-ref HEAD)" master
+    assert_equal "$(git -C work/child rev-parse HEAD)" "$(git -C child rev-parse HEAD)"
+}
+
+@test "git-sync-submodules.sh: initializes nested submodules added on the parent's branch tip" {
+    repo leaf
+    repo child
+    repo super
+    git -C super submodule add -q -b master "$PWD/child" child
+    git -C super commit -q -m "add child"
+    # super keeps recording the child commit from before leaf was added.
+    git -C child submodule add -q -b master "$PWD/leaf" leaf
+    git -C child commit -q -m "add leaf"
+    git clone -q super work
+
+    run "$SCRIPTS/git-sync-submodules.sh" work
+    assert_success
+    assert [ -f work/child/leaf/file ]
+    assert_equal "$(git -C work/child/leaf rev-parse --abbrev-ref HEAD)" master
+}
+
+@test "git-sync-submodules.sh: leaves tag-pinned and unconfigured submodules as recorded" {
+    repo pinned
+    git -C pinned tag v1
+    repo plain
+    repo super
+    git -C super submodule add -q "$PWD/pinned" pinned
+    git -C super submodule add -q "$PWD/plain" plain
+    git -C super config -f .gitmodules submodule.pinned.tag v1
+    git -C super commit -q -am "add submodules"
+    commit pinned v2
+    commit plain v2
+    git clone -q super work
+
+    run "$SCRIPTS/git-sync-submodules.sh" work
+    assert_success
+    assert_line --partial "pinned: pinned @ v1"
+    assert_line --partial "plain: SKIP"
+    assert_equal "$(git -C work/pinned rev-parse HEAD)" "$(git -C pinned rev-parse v1)"
+    assert_equal "$(git -C work/plain rev-parse HEAD)" "$(git -C plain rev-parse HEAD~)"
+}
+
+@test "git-sync-submodules.sh: --no-recursive keeps nested submodules on the commits recorded by their parent" {
+    repo leaf
+    repo child
+    repo super
+    git -C child submodule add -q -b master "$PWD/leaf" leaf
+    git -C child commit -q -m "add leaf"
+    git -C super submodule add -q -b master "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q super work
+    commit leaf v2
+    commit child v2
+
+    run "$SCRIPTS/git-sync-submodules.sh" --no-recursive work
+    assert_success
+    assert_equal "$(git -C work/child rev-parse HEAD)" "$(git -C child rev-parse HEAD)"
+    assert_equal "$(git -C work/child/leaf rev-parse HEAD)" "$(git -C leaf rev-parse HEAD~)"
+    assert_equal "$(git -C work/child status --porcelain)" ""
+}
+
+@test "git-sync-submodules.sh: --no-recursive moves checked out 'update = none' submodules, skips the others" {
+    repo leaf
+    repo tool
+    repo child
+    repo super
+    git -C child submodule add -q -b master "$PWD/leaf" leaf
+    git -C child submodule add -q -b master "$PWD/tool" tool
+    git -C child config -f .gitmodules submodule.leaf.update none
+    git -C child config -f .gitmodules submodule.tool.update none
+    git -C child commit -q -am "add leaf and tool"
+    git -C super submodule add -q -b master "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q super work
+    "$SCRIPTS/git-sync-submodules.sh" --no-recursive work > /dev/null
+    git -C work/child submodule update --checkout --quiet -- leaf
+    # child moves its leaf pointer forward on its branch tip.
+    commit leaf v2
+    git -C child/leaf pull -q --ff-only origin master
+    git -C child commit -q -am "bump leaf"
+
+    run "$SCRIPTS/git-sync-submodules.sh" --no-recursive work
+    assert_success
+    assert_equal "$(git -C work/child/leaf rev-parse HEAD)" "$(git -C leaf rev-parse HEAD)"
+    assert [ ! -f work/child/tool/file ]
+    assert_equal "$(git -C work/child status --porcelain)" ""
+}
+
+@test "git-sync-submodules.sh: rejects unknown options" {
+    run "$SCRIPTS/git-sync-submodules.sh" --bogus
+    assert_failure
+    assert_line --partial "Unknown option: --bogus"
+}
+
+@test "git-lfs-*-big.sh: split stages LFS parts that join rebuilds the original from" {
+    lfs_repo
+    cd repo || return
+    cp big.txt ../original
+
+    SPLIT_SIZE=1K run "$SCRIPTS/git-lfs-split-big.sh"
+    assert_success
+    run git status --porcelain
+    assert_output "$(printf 'A  %s\n' .gitignore big.txt.part-0{0..3} big.txt.sha256)"
+
+    git commit -q -m split
+    rm big.txt
+    run "$SCRIPTS/git-lfs-join-big.sh"
+    assert_success
+    assert_output "joining: big.txt (4 parts)"
+    cmp big.txt ../original
+}
+
+@test "git-lfs-join-big.sh: refuses parts that do not match the checksum" {
+    lfs_repo
+    cd repo || return
+    SPLIT_SIZE=1K "$SCRIPTS/git-lfs-split-big.sh" > /dev/null
+    git commit -q -m split
+    rm big.txt
+    echo corrupt >> big.txt.part-01
+
+    run "$SCRIPTS/git-lfs-join-big.sh"
+    assert_failure 1
+    assert_output --partial "error: big.txt checksum mismatch"
+    assert [ ! -e big.txt ]
+    assert [ ! -e big.txt.joining ]
+}
+
+@test "git-lfs-split-big.sh: refuses to split when the parts would not be LFS-tracked" {
+    git init -q repo
+    cd repo || return
+    seq 1000 > big.txt
+
+    SPLIT_SIZE=1K run "$SCRIPTS/git-lfs-split-big.sh"
+    assert_failure 1
+    assert_output --partial "big.txt.part-NN is not LFS-tracked"
+    assert [ ! -e big.txt.part-00 ]
+}
+
+@test "git-changelog.py: lists changes under the release containing them, notes under the next one" {
+    command -v git-cliff > /dev/null || skip "git-cliff is not installed"
+    git init -q repo
+    cd repo || return
+    printf '%s\n' '[changelog]' 'header = "# Changelog"' '[git]' 'conventional_commits = true' \
+        'commit_parsers = [{ message = "^feat", group = "Added" }, { message = ".*", skip = true }]' \
+        > cliff.toml
+    echo 1.0.0 > version
+    git add .
+    git commit -q -m "chore: init"
+    commit . "feat: first"
+    echo 1.0.1 > version
+    git commit -q -am "chore(release): bump"
+    printf '%s\n' '## [Unreleased]' '' '### Breaking changes' '' '- Committed note' > CHANGELOG.md
+    git add CHANGELOG.md
+    commit . "feat: second"
+    echo "- Uncommitted note" >> CHANGELOG.md
+
+    run "$SCRIPTS/git-changelog.py" --release-commit '^chore\(release\): bump' --output CHANGELOG.md
+    assert_success
+    run sed -E 's/ - [0-9]{4}-[0-9]{2}-[0-9]{2}$//' CHANGELOG.md
+    assert_output "$(printf '%s\n' '# Changelog' '' '## [1.0.2]' '' \
+        '- **Breaking:** Committed note' '- **Breaking:** Uncommitted note' '' '### Added' '' \
+        '- Second' '' \
+        '## [1.0.1]' '' '### Added' '' '- First' '' \
+        '<!-- generated by git-changelog.py and git-cliff -->')"
+}
+
+@test "git-changelog.py: lists merged pull requests with its default config when the repository has none" {
+    command -v git-cliff > /dev/null || skip "git-cliff is not installed"
+    git init -q repo
+    cd repo || return
+    echo 1.0.0 > version
+    git add version
+    git commit -q -m "chore: init"
+    commit . "feat: branch commit"
+    commit . "Merged PR 1: feat(core): add thing"
+
+    run "$SCRIPTS/git-changelog.py"
+    assert_success
+    assert_line --index 0 "# Changelog"
+    assert_line "- **core:** Add thing"
+    refute_output --partial "Branch commit"
+}
+
+@test "git-repos-status.sh: summarizes branches and changes of the repositories directly under a folder" {
+    repo origin
+    git clone -q origin work/clean
+    git clone -q origin work/dirty
+    commit work/dirty v2
+    echo v3 > work/dirty/file
+    echo new > work/dirty/staged
+    git -C work/dirty add staged
+    echo new > work/dirty/untracked
+    git init -q work/local
+    repo work/plain/nested
+
+    run "$SCRIPTS/git-repos-status.sh" work
+    assert_success
+    assert_output "$(printf '%s\n' 'clean  master  clean' \
+        'dirty  master  1 staged, 1 modified, 1 untracked, ahead 1' \
+        'local  master  no upstream')"
+
+    run "$SCRIPTS/git-repos-status.sh" --dirty-only work
+    assert_success
+    assert_output "$(printf '%s\n' 'dirty  master  1 staged, 1 modified, 1 untracked, ahead 1' \
+        'local  master  no upstream')"
+}
+
+@test "git-repos-status.sh: --fetch updates the upstreams first, reports failed fetches" {
+    repo origin
+    git clone -q origin work/behind
+    git clone -q origin work/broken
+    git -C work/broken remote set-url origin "$PWD/missing"
+    commit origin v2
+
+    run "$SCRIPTS/git-repos-status.sh" --fetch work
+    assert_success
+    assert_line --index 0 "== Fetching 2 repositories..."
+    assert_line --index 1 "behind  master  behind 1"
+    assert_line --index 2 --partial "broken  master  fetch failed: fatal: '$PWD/missing'"
+}
+
+# git-dir-identity.sh writes its profile and SSH config under the home folder of the test.
+identity() {
+    HOME="$BATS_TEST_TMPDIR/home" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/home/.config" \
+        "$SCRIPTS/git-dir-identity.sh" "$@"
+}
+
+@test "git-dir-identity.sh: applies the profile to the repositories under the directories only, a re-run changes nothing" {
+    git init -q priv/a
+    git init -q priv/x/b
+    git init -q other
+
+    run identity --name me --email me@priv priv
+    assert_success
+    assert_equal "$(git -C priv/a config user.email)" me@priv
+    assert_equal "$(git -C priv/x/b config user.email)" me@priv
+    assert_equal "$(git -C other config user.email)" bats@localhost
+    cp "$GIT_CONFIG_GLOBAL" gitconfig.before
+    cp home/.config/git/identities/private.gitconfig profile.before
+
+    run identity
+    assert_success
+    assert_output --partial "in place already"
+    cmp gitconfig.before "$GIT_CONFIG_GLOBAL"
+    cmp profile.before home/.config/git/identities/private.gitconfig
+
+    run identity --status
+    assert_success
+    assert_output --partial "x/b  me <me@priv>"
+}
+
+@test "git-dir-identity.sh: replaces the directories of the profile, leaves other includeIf entries and settings alone" {
+    git init -q a
+    git init -q b
+    git init -q c
+    printf '[user]\n\temail = other@c\n' > other.gitconfig
+    git config --global "includeIf.gitdir:$(realpath c)/.path" "$PWD/other.gitconfig"
+    identity --name me --email me@priv a b > /dev/null
+
+    GIT_DIR_IDENTITY_DIRS=b run identity
+    assert_success
+    assert_equal "$(git -C a config user.email)" bats@localhost
+    assert_equal "$(git -C b config user.email)" me@priv
+    assert_equal "$(git -C c config user.email)" other@c
+
+    run identity --remove
+    assert_success
+    assert_equal "$(git -C b config user.email)" bats@localhost
+    assert_equal "$(git -C c config user.email)" other@c
+    assert_equal "$(git config --global user.name)" bats
+    run grep -c includeIf "$GIT_CONFIG_GLOBAL"
+    assert_output 1
+}
+
+@test "git-dir-identity.sh: rewrites the host's remotes to an SSH host offering the key, defined once" {
+    mkdir -p home/.ssh
+    touch home/.ssh/key home/.ssh/key.pub
+    git init -q priv/r
+    git init -q other
+    identity --name me --email me@priv --host example.com \
+        --ssh-key home/.ssh/key priv > /dev/null
+
+    run identity
+    assert_success
+    run grep -c '^Host example-private$' home/.ssh/config
+    assert_output 1
+    assert_equal "$(git -C priv/r ls-remote --get-url https://example.com/o/r.git)" \
+        git@example-private:o/r.git
+    assert_equal "$(git -C other ls-remote --get-url https://example.com/o/r.git)" \
+        https://example.com/o/r.git
+    assert_equal "$(git -C priv/r config user.signingkey)" "$(realpath home/.ssh/key.pub)"
+}
+
+@test "git-dir-identity.sh: --check passes a repository reading its remote, fails a mismatched or unreadable one" {
+    repo upstream
+    git clone -q upstream priv/good
+    git clone -q upstream priv/bad
+    identity --name me --email me@priv priv > /dev/null
+
+    run identity --check
+    assert_success
+    assert_output --partial "ok: origin $PWD/upstream"
+
+    git -C priv/bad config user.email other@x
+    git -C priv/bad remote set-url origin "$PWD/missing"
+    run identity --check
+    assert_failure
+    assert_output --partial "own user.email in git config --local wins"
+    assert_output --partial "FAIL: origin $PWD/missing"
+    assert_output --partial "2 problem(s) found"
+}
+
+@test "git-dir-identity.sh: rejects a new profile without name and email" {
+    run identity priv
+    assert_failure
+    assert_output --partial "give --name and --email"
+}
