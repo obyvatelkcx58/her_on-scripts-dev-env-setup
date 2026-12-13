@@ -18,7 +18,8 @@ If neither branch nor tag is configured, the submodule is left untouched.
 
 If the local branch shares no commit with origin/<branch> (the history got
 rewritten and force-pushed), it is kept as backup/<branch>-<timestamp> and
-reset to origin/<branch>. Local changes stop the sync instead. A recorded
+reset to origin/<branch>, with a warning (an Azure Pipelines / GitHub Actions
+warning too, when run there). Local changes stop the sync instead. A recorded
 commit gone from its remote is left to git-init-submodules.sh, which checks
 out the tag/branch tip instead, with a warning.
 
@@ -34,6 +35,15 @@ EOF
 
 log() {
     echo "== $*"
+}
+
+warn() {
+    echo "WARNING: $*" >&2
+    if [[ "${TF_BUILD:-}" == True ]]; then
+        echo "##vso[task.logissue type=warning]$*"
+    elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        echo "::warning::$*"
+    fi
 }
 
 die() {
@@ -114,7 +124,7 @@ checkout_branch() {
     backup="backup/$branch-$(date +%Y%m%d-%H%M%S)"
     git -C "$path" branch "$backup" "refs/heads/$branch"
     git -C "$path" checkout --quiet -B "$branch" FETCH_HEAD
-    log "$name: origin/$branch got rewritten, $branch reset to it, the old one kept as $backup"
+    warn "$name: origin/$branch got rewritten, $branch reset to it, the old one kept as $backup"
 }
 
 sync_submodule() {

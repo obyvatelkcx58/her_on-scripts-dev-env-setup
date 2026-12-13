@@ -160,7 +160,7 @@ rewrite() {
     git -C work/child checkout -q -- file
     run "$SCRIPTS/git-sync-submodules.sh" work
     assert_success
-    assert_line --partial "the old one kept as backup/master-"
+    assert_line --partial "WARNING: child: origin/master got rewritten, master reset to it, the old one kept as backup/master-"
     assert_equal "$(git -C work/child rev-parse --abbrev-ref HEAD)" master
     assert_equal "$(git -C work/child rev-parse HEAD)" "$(git -C child rev-parse HEAD)"
     assert_equal "$(git -C work/child for-each-ref --format='%(objectname)' refs/heads/backup/)" "$old"

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-13
+
+### Changed
+
+- `git-sync-submodules.sh`: a branch reset because its upstream history got rewritten is reported as a warning, an Azure Pipelines / GitHub Actions one too, like the fallbacks of `git-init-submodules.sh`.
+
 ## [1.1.1] - 2026-12-13
 
 ### Fixed
