@@ -35,6 +35,13 @@ lfs_repo() {
     seq 1000 > repo/big.txt
 }
 
+# Rewrites the history of $1 so that the commits recorded before are gone from it.
+rewrite() {
+    git -C "$1" commit -q --amend -m rewritten
+    git -C "$1" reflog expire --expire=now --all
+    git -C "$1" gc -q --prune=now
+}
+
 @test "git-sync-submodules.sh: checks out the configured branch and pulls it" {
     repo child
     repo super
@@ -134,10 +141,159 @@ lfs_repo() {
     assert_equal "$(git -C work/child status --porcelain)" ""
 }
 
+@test "git-sync-submodules.sh: resets a branch whose upstream history got rewritten, keeps the old one as backup" {
+    repo child
+    repo super
+    git -C super submodule add -q -b master "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q super work
+    "$SCRIPTS/git-sync-submodules.sh" work > /dev/null
+    old=$(git -C work/child rev-parse HEAD)
+    rewrite child
+    echo local > work/child/file
+
+    run "$SCRIPTS/git-sync-submodules.sh" work
+    assert_failure
+    assert_line --partial "has local changes"
+    assert_equal "$(git -C work/child rev-parse master)" "$old"
+
+    git -C work/child checkout -q -- file
+    run "$SCRIPTS/git-sync-submodules.sh" work
+    assert_success
+    assert_line --partial "the old one kept as backup/master-"
+    assert_equal "$(git -C work/child rev-parse --abbrev-ref HEAD)" master
+    assert_equal "$(git -C work/child rev-parse HEAD)" "$(git -C child rev-parse HEAD)"
+    assert_equal "$(git -C work/child for-each-ref --format='%(objectname)' refs/heads/backup/)" "$old"
+}
+
+@test "git-sync-submodules.sh: checks out the branch tip when the recorded commit is gone" {
+    repo child
+    repo super
+    git -C super submodule add -q -b master "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q super work
+    rewrite child
+    commit child v2
+
+    run "$SCRIPTS/git-sync-submodules.sh" work
+    assert_success
+    assert_line --partial "WARNING: child: recorded commit"
+    assert_equal "$(git -C work/child rev-parse --abbrev-ref HEAD)" master
+    assert_equal "$(git -C work/child rev-parse HEAD)" "$(git -C child rev-parse HEAD)"
+}
+
 @test "git-sync-submodules.sh: rejects unknown options" {
     run "$SCRIPTS/git-sync-submodules.sh" --bogus
     assert_failure
     assert_line --partial "Unknown option: --bogus"
+}
+
+@test "git-init-submodules.sh: checks out the commits recorded by the parents, nested submodules included" {
+    repo leaf
+    repo child
+    repo super
+    git -C child submodule add -q -b master "$PWD/leaf" leaf
+    git -C child commit -q -m "add leaf"
+    git -C super submodule add -q -b master "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q super work
+    commit leaf v2
+    commit child v2
+
+    run "$SCRIPTS/git-init-submodules.sh" work
+    assert_success
+    assert_equal "$(git -C work/child rev-parse HEAD)" "$(git -C child rev-parse HEAD~)"
+    assert_equal "$(git -C work/child/leaf rev-parse HEAD)" "$(git -C leaf rev-parse HEAD~)"
+    assert_equal "$(git -C work status --porcelain)" ""
+}
+
+@test "git-init-submodules.sh: checks out the branch tip when a nested recorded commit is gone" {
+    repo leaf
+    repo child
+    repo mid
+    repo super
+    git -C mid submodule add -q -b master "$PWD/child" child
+    git -C mid commit -q -m "add child"
+    git -C super submodule add -q -b master "$PWD/mid" mid
+    git -C super commit -q -m "add mid"
+    git clone -q super work
+    # child's history gets rewritten, its new tip brings a submodule of its own.
+    rewrite child
+    git -C child submodule add -q -b master "$PWD/leaf" leaf
+    git -C child commit -q -m "add leaf"
+
+    run "$SCRIPTS/git-init-submodules.sh" --depth 1 work
+    assert_success
+    assert_line --partial "WARNING: child: recorded commit"
+    assert_equal "$(git -C work/mid rev-parse HEAD)" "$(git -C mid rev-parse HEAD)"
+    assert_equal "$(git -C work/mid/child rev-parse HEAD)" "$(git -C child rev-parse HEAD)"
+    assert [ -f work/mid/child/file ]
+    assert [ -f work/mid/child/leaf/file ]
+    assert_equal "$(git -C work/mid status --porcelain)" " M child"
+}
+
+@test "git-init-submodules.sh: checks out the configured tag when the recorded commit is gone" {
+    repo child
+    git -C child tag v1
+    repo super
+    git -C super submodule add -q "$PWD/child" child
+    git -C super config -f .gitmodules submodule.child.tag v1
+    git -C super commit -q -am "add child"
+    git clone -q super work
+    git -C child tag -d v1 > /dev/null
+    rewrite child
+    git -C child tag v1
+    commit child v2
+
+    run "$SCRIPTS/git-init-submodules.sh" work
+    assert_success
+    assert_line --partial "checked out tag v1"
+    assert_equal "$(git -C work/child rev-parse HEAD)" "$(git -C child rev-parse v1)"
+    assert_equal "$(cat work/child/file)" init
+}
+
+@test "git-init-submodules.sh: fails without a fallback when the submodule cannot be cloned" {
+    repo child
+    repo super
+    git -C super submodule add -q "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q super work
+    rm -rf child
+
+    run "$SCRIPTS/git-init-submodules.sh" work
+    assert_failure
+    assert_line --partial "ERROR: child: git submodule update failed"
+}
+
+@test "git-init-submodules.sh: skips 'update = none' submodules unless given as paths" {
+    repo tool
+    repo plain
+    repo super
+    git -C super submodule add -q "$PWD/tool" tool
+    git -C super submodule add -q "$PWD/plain" plain
+    git -C super config -f .gitmodules submodule.tool.update none
+    git -C super commit -q -am "add submodules"
+    git clone -q super work
+
+    run "$SCRIPTS/git-init-submodules.sh" work
+    assert_success
+    assert_line --partial "tool: SKIP, update = none"
+    assert [ -f work/plain/file ]
+
+    run "$SCRIPTS/git-init-submodules.sh" work -- tool/
+    assert_success
+    assert [ -f work/tool/file ]
+}
+
+@test "git-init-submodules.sh: rejects unknown options and paths which are not submodules" {
+    run "$SCRIPTS/git-init-submodules.sh" --bogus
+    assert_failure
+    assert_line --partial "Unknown option: --bogus"
+
+    repo super
+    run "$SCRIPTS/git-init-submodules.sh" super -- file
+    assert_failure
+    assert_line --partial "Not a submodule"
 }
 
 @test "git-lfs-*-big.sh: split stages LFS parts that join rebuilds the original from" {

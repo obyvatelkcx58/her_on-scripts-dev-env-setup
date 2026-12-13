@@ -22,6 +22,7 @@ Contribution rules and project workflow notes live in [CONTRIBUTING.md](CONTRIBU
 |---------------------------------------|---------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `scripts/git/git-changelog.py`        | **DEV**       | Generates a changelog with git-cliff by the version in a file at each commit, not tags. Default config next to it, a repo's own cliff.toml wins.     |
 | `scripts/git/git-dir-identity.sh`     | **DEV**       | Gives repositories under given folders (recursively) a git identity of their own: name/email, SSH key, signing. Re-runnable, other config untouched. |
+| `scripts/git/git-init-submodules.sh`  | **DEV \| CI** | Like `git submodule update --init --recursive`, but a recorded commit gone from its remote is replaced by the tag/branch tip from `.gitmodules`.     |
 | `scripts/git/git-lfs-force-push.sh`   | **DEV**       | Pushes LFS objects first (retried, already uploaded ones are skipped), then the branch, over HTTP/1.1. Refuses LFS objects bigger than `SPLIT_SIZE`. |
 | `scripts/git/git-lfs-join-big.sh`     | **DEV \| CI** | Rebuilds files split by `git-lfs-split-big.sh` from `<file>.part-NN` and verifies them against `<file>.sha256`. Meant for post-checkout/merge hooks. |
 | `scripts/git/git-lfs-split-big.sh`    | **DEV**       | Splits files bigger than `SPLIT_SIZE` (default 1G) into LFS-tracked `<file>.part-NN` + `<file>.sha256`, ignores the original and stages the result.  |
@@ -61,6 +62,10 @@ Examples:
     --ssh-key ~/.ssh/id_ed25519_jdoe ~/src/private ~/src/oss
 # does it work: SSH login as jdoe, email and remote access of each repository there
 ./scripts/git/git-dir-identity.sh --check
+
+# check out the submodules (recursively) at the recorded commits; one gone from its remote
+# (history rewritten) is replaced by its branch tip with a warning instead of failing
+./scripts/git/git-init-submodules.sh --depth 1 -- third_party/foo
 
 # remove submodule and push the change (be aware it pushes!)
 ./scripts/git/git-remove-submodule.sh . third_party/foo

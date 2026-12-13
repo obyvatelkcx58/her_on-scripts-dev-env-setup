@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-13
+
+### Added
+
+- `git-init-submodules.sh`: checks out the submodules, nested ones included, at the commits recorded by their parents, like `git submodule update --init --recursive`. When a recorded commit is gone from its remote (history rewritten and force-pushed), it checks out the `tag` or `branch` tip configured in `.gitmodules` (the remote's default branch when none) with a warning, an Azure Pipelines / GitHub Actions one too, instead of failing. `--depth`, optional submodule paths.
+
+### Changed
+
+- `git-sync-submodules.sh`: a submodule whose history got rewritten and force-pushed no longer stops it. A local branch sharing no commit with the new one is reset to it and kept as `backup/<branch>-<timestamp>`; local changes still stop it. A recorded commit gone from its remote is checked out by `git-init-submodules.sh` instead.
+
 ## [1.0.1] - 2026-12-13
 
 ### Added

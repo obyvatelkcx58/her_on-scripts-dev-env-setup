@@ -16,6 +16,12 @@ checked out (detached) at that tag and left there, no pulling.
 
 If neither branch nor tag is configured, the submodule is left untouched.
 
+If the local branch shares no commit with origin/<branch> (the history got
+rewritten and force-pushed), it is kept as backup/<branch>-<timestamp> and
+reset to origin/<branch>. Local changes stop the sync instead. A recorded
+commit gone from its remote is left to git-init-submodules.sh, which checks
+out the tag/branch tip instead, with a warning.
+
 Options:
   --no-recursive  Pull branches only for the direct submodules of repo-root.
                   Nested submodules are checked out (detached) at the commits
@@ -62,6 +68,7 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_PATH="${REPO_PATH:-$PWD}"
 ROOT_DIR=$(git -C "$REPO_PATH" rev-parse --show-toplevel 2>/dev/null) || die "Not a git repository: $REPO_PATH"
 cd "$ROOT_DIR"
@@ -72,19 +79,54 @@ if [[ ! -f ".gitmodules" ]]; then
     exit 0
 fi
 
+# "git submodule update" on toplevel. When it fails, git-init-submodules.sh
+# takes over: it replaces a recorded commit gone from its remote by the
+# tag/branch tip, any other failure still fails there.
+update_recorded() {
+    local toplevel="$1" mode="$2"
+    shift 2
+
+    git -C "$toplevel" submodule update "$mode" --quiet "$@" 2>/dev/null && return 0
+    bash "$SCRIPT_DIR/git-init-submodules.sh" "$toplevel" "$@"
+}
+
+# Resets the checked out branch to FETCH_HEAD when the two share no commit,
+# i.e. the upstream history got rewritten. The old branch stays as a backup.
+adopt_rewritten_branch() {
+    local name="$1" path="$2" branch="$3" rc=0 backup
+
+    git -C "$path" merge-base HEAD FETCH_HEAD > /dev/null || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        1) ;;
+        *) die "$name: git merge-base failed in $path" ;;
+    esac
+    # A shallow clone may just lack the commits both share.
+    [[ "$(git -C "$path" rev-parse --is-shallow-repository)" == false ]] ||
+        die "$name: $branch shares no commit with origin/$branch in shallow $path, run git fetch --unshallow there and retry"
+    [[ -z "$(git -C "$path" status --porcelain --untracked-files=no)" ]] ||
+        die "$name: origin/$branch got rewritten and $path has local changes, commit or stash them and retry"
+
+    backup="backup/$branch-$(date +%Y%m%d-%H%M%S)"
+    git -C "$path" branch "$backup"
+    git -C "$path" checkout --quiet -B "$branch" FETCH_HEAD
+    log "$name: origin/$branch got rewritten, $branch reset to it, the old one kept as $backup"
+}
+
 sync_submodule() {
     local toplevel="$1" name="$2" path="$3" branch="" tag=""
 
     branch=$(git -C "$toplevel" config -f .gitmodules --get "submodule.$name.branch" 2>/dev/null || true)
     if [[ -n "$branch" ]]; then
+        git -C "$path" fetch --quiet origin "$branch"
         if git -C "$path" show-ref --verify --quiet "refs/heads/$branch"; then
             git -C "$path" checkout --quiet "$branch"
+            adopt_rewritten_branch "$name" "$path" "$branch"
         else
-            git -C "$path" fetch --quiet origin "$branch"
             git -C "$path" checkout --quiet -b "$branch" --track "origin/$branch"
         fi
 
-        git -C "$path" pull --ff-only --quiet origin "$branch"
+        git -C "$path" merge --ff-only --quiet FETCH_HEAD
         log "$name: $branch @ $(git -C "$path" rev-parse --short HEAD)"
         return 0
     fi
@@ -109,11 +151,11 @@ checkout_recorded() {
     local toplevel="$1" sm_path
 
     git -C "$toplevel" submodule sync --quiet
-    git -C "$toplevel" submodule update --init --quiet
+    update_recorded "$toplevel" --init
 
     # shellcheck disable=SC2016 # $sm_path is expanded by git submodule foreach
     while IFS= read -r sm_path; do
-        git -C "$toplevel" submodule update --checkout --quiet -- "$sm_path"
+        update_recorded "$toplevel" --checkout -- "$sm_path"
         checkout_recorded "$toplevel/$sm_path"
     done < <(git -C "$toplevel" submodule foreach --quiet 'printf "%s\n" "$sm_path"')
 }
@@ -127,7 +169,7 @@ sync_tree() {
     local toplevel="$1" name sm_path
 
     git -C "$toplevel" submodule sync --quiet
-    git -C "$toplevel" submodule update --init --quiet
+    update_recorded "$toplevel" --init
 
     # shellcheck disable=SC2016 # $name and $sm_path are expanded by git submodule foreach
     while IFS=$'\t' read -r name sm_path; do
