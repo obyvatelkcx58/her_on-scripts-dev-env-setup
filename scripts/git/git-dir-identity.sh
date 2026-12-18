@@ -13,7 +13,7 @@ Usage:
 Gives every git repository under the given directories (recursively) an
 identity of its own, a "profile": user name / email and optionally an SSH key
 to pull / push / sign commits with. E.g. a private GitHub account on a machine
-where the company account is configured globally.
+where the company account or any other main account is configured globally.
 
 The profile is a plain git config file,
   ${XDG_CONFIG_HOME:-~/.config}/git/identities/NAME.gitconfig,

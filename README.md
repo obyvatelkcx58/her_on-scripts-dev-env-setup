@@ -85,6 +85,43 @@ cat ./version
 TAIL_N=50 ./scripts/unix/wrap-stderr.sh make ci
 ```
 
+### New machine: private GitHub account from scratch
+
+Full flow for a fresh machine (laptop, Raspberry Pi 5, WSL etc.), next to a main account or on its own. Each machine gets an SSH key of its own, so a lost one is revoked on GitHub without touching the others.
+
+```bash
+GH_USER=jdoe
+KEY=~/.ssh/id_ed25519_$GH_USER
+
+# 1. deps: Debian / Ubuntu / Raspberry Pi OS (Fedora: sudo dnf install -y git openssh-clients curl)
+sudo apt-get update && sudo apt-get install -y git openssh-client curl
+
+# 2. public repository, so cloning over HTTPS needs no key yet
+mkdir -p ~/Projects/github
+git clone https://github.com/obyvatelkcx58/her_on-scripts-dev-env-setup.git ~/Projects/github/her_on-scripts-dev-env-setup
+cd ~/Projects/github/her_on-scripts-dev-env-setup
+
+# 3. new key of this machine; with a passphrase run `ssh-add "$KEY"` before step 6, --check never prompts
+mkdir -p -m 700 ~/.ssh
+ssh-keygen -t ed25519 -C "$GH_USER@$(hostname)" -f "$KEY"
+
+# 4. the account in ~/Projects/github only (recursively); add --dry-run to preview
+GH_ID=$(curl -fsSL "https://api.github.com/users/$GH_USER" | sed -n 's/^ *"id": *\([0-9]*\).*/\1/p')
+./scripts/git/git-dir-identity.sh --name "$GH_USER" --email "$GH_ID+$GH_USER@users.noreply.github.com" \
+    --ssh-key "$KEY" ~/Projects/github
+# sign the commits made there, optional
+git config -f ~/.config/git/identities/private.gitconfig commit.gpgsign true
+
+# 5. add the public key at https://github.com/settings/ssh/new, logged in as that account:
+#    once as Authentication Key, once more as Signing Key (signed commits show as unverified without it)
+cat "$KEY.pub"
+
+# 6. does it work: SSH login, email and remote access of each repository
+./scripts/git/git-dir-identity.sh --check
+```
+
+Remotes stay as they are (`https://github.com/...`), git rewrites them to SSH in the given folders only. `git-dir-identity.sh --remove` undoes it.
+
 ## Tests
 
 `make lint` runs shellcheck on `scripts/*/*.sh` and `tests/*.bats`, `make test` runs the bats tests in `tests/*.bats` (scripts run against throwaway git repositories).
