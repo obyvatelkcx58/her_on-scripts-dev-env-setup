@@ -588,20 +588,20 @@ lfs_sync_repos() {
     assert_equal "$(git status --porcelain)" ""
 }
 
-@test "git-lfs-sync.sh: refuses a local edit, also when run from a subdirectory, and changes nothing" {
+@test "git-sync-branch.sh: refuses a local edit, also when run from a subdirectory, and changes nothing" {
     lfs_sync_repos
     mkdir clone/docs
     cd clone/docs || return
     echo mine >> ../a.txt
 
-    run "$SCRIPTS/git-lfs-sync.sh" master
+    run "$SCRIPTS/git-sync-branch.sh" master
     assert_failure 1
     assert_output --partial "Local change in a.txt"
     assert_equal "$(git symbolic-ref --short HEAD)" fix
     assert_equal "$(tail -n 1 ../a.txt)" mine
 }
 
-@test "git-lfs-sync.sh: refuses commits the upstream lacks, even behind a tag of the same name" {
+@test "git-sync-branch.sh: refuses commits the upstream lacks, even behind a tag of the same name" {
     lfs_sync_repos
     cd clone || return
     GIT_LFS_SKIP_SMUDGE=1 git checkout -q master
@@ -609,38 +609,38 @@ lfs_sync_repos() {
     git tag master origin/master
     GIT_LFS_SKIP_SMUDGE=1 git checkout -q fix
 
-    run "$SCRIPTS/git-lfs-sync.sh" master
+    run "$SCRIPTS/git-sync-branch.sh" master
     assert_failure 1
     assert_output --partial "master has commits that"
     assert_equal "$(git log -1 --format=%s refs/heads/master)" local
 }
 
-@test "git-lfs-sync.sh: refuses to leave commits of a detached HEAD behind" {
+@test "git-sync-branch.sh: refuses to leave commits of a detached HEAD behind" {
     lfs_sync_repos
     cd clone || return
     git checkout -q --detach
     commit . detached
 
-    run "$SCRIPTS/git-lfs-sync.sh" master
+    run "$SCRIPTS/git-sync-branch.sh" master
     assert_failure 1
     assert_output --partial "detached HEAD has commits"
     assert_equal "$(git log -1 --format=%s HEAD)" detached
 }
 
-@test "git-lfs-sync.sh: keeps unreadable untracked files and dangling symlinks" {
+@test "git-sync-branch.sh: keeps unreadable untracked files and dangling symlinks" {
     lfs_sync_repos
     cd clone || return
     echo secret > unreadable
     chmod 000 unreadable
     ln -s nowhere dangling
 
-    run "$SCRIPTS/git-lfs-sync.sh" master
+    run "$SCRIPTS/git-sync-branch.sh" master
     assert_success
     assert [ -e unreadable ]
     assert [ -L dangling ]
 }
 
-@test "git-lfs-sync.sh: refuses an untracked directory where the upstream has a file" {
+@test "git-sync-branch.sh: refuses an untracked directory where the upstream has a file" {
     lfs_sync_repos
     cd clone || return
     commit . upstream-only
@@ -649,14 +649,33 @@ lfs_sync_repos() {
     mkdir file
     echo mine > file/keep
 
-    run "$SCRIPTS/git-lfs-sync.sh" master
+    run "$SCRIPTS/git-sync-branch.sh" master
     assert_failure 1
     assert_output --partial "Untracked file/keep is in the way"
     assert_equal "$(cat file/keep)" mine
 }
 
-@test "git-lfs-sync.sh: rejects unknown options" {
-    run "$SCRIPTS/git-lfs-sync.sh" --bogus
+@test "git-sync-branch.sh: follows an upstream whose history got rewritten, keeping the old branch as backup" {
+    git init -q --bare origin.git
+    git clone -q origin.git author 2> /dev/null
+    commit author old
+    git -C author push -q origin master
+    git clone -q origin.git clone
+    git -C author checkout -q --orphan rewritten
+    commit author new
+    git -C author push -q --force origin rewritten:master
+    cd clone || return
+
+    run "$SCRIPTS/git-sync-branch.sh"
+    assert_success
+    assert_output --partial "the old one kept as backup/master-"
+    assert_equal "$(git rev-parse HEAD)" "$(git rev-parse origin/master)"
+    assert_equal "$(cat file)" new
+    assert_equal "$(git log -1 --format=%s "$(git for-each-ref --format='%(refname)' refs/heads/backup/)")" old
+}
+
+@test "git-sync-branch.sh: rejects unknown options" {
+    run "$SCRIPTS/git-sync-branch.sh" --bogus
     assert_failure
     assert_output --partial "Unknown option: --bogus"
 }

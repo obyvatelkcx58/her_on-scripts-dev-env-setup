@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-19
+
+### Added
+
+- `git-sync-branch.sh`: switches to a branch and brings it to its upstream where a plain checkout or pull gets stuck, without losing local work. When the upstream history got rewritten and force-pushed (no commit in common), the branch is kept as `backup/<branch>-<timestamp>` and reset to the upstream, like `git-sync-submodules.sh` does for submodules. It also cleans up after a checkout stopped halfway and checks out the submodules added upstream afterwards.
+
+### Changed
+
+- `git-lfs-sync.sh` is now `git-sync-branch.sh` run without LFS downloads, followed by `git lfs pull`, so it follows rewritten upstreams too and downloads the LFS files of submodules as well.
+
 ## [1.2.1] - 2026-12-19
 
 ### Added
