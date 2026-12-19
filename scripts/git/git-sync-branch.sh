@@ -22,7 +22,8 @@ where a plain git checkout / git pull gets stuck, without losing local work:
 Anything else stops it before anything changes: staged changes, other local
 edits, untracked files in the way, commits of <branch> on top of a history it
 shares with the upstream (merge or rebase those yourself), commits of a
-detached HEAD which no branch or tag has.
+detached HEAD or checked out in a submodule which no branch or tag has. Edits
+inside submodules are never touched.
 
 As a git command, link it as git-sync-branch into a directory on PATH, e.g.
   ln -s "$PWD/scripts/git/git-sync-branch.sh" ~/.local/bin/git-sync-branch
@@ -77,6 +78,11 @@ git symbolic-ref --quiet HEAD > /dev/null ||
     [[ -n $(git for-each-ref --count=1 --contains HEAD refs/heads refs/remotes refs/tags) ]] ||
     die "The detached HEAD has commits no branch or tag has: put them on a branch first"
 git diff --cached --quiet --ignore-submodules HEAD -- || die "Staged changes: commit or stash them first"
+# git submodule update would leave behind what a submodule has checked out on no branch or tag of its own.
+# shellcheck disable=SC2016 # expanded by git submodule foreach
+orphaned=$(git submodule foreach --quiet --recursive '[ "$(git rev-parse HEAD)" = "$sha1" ] ||
+    [ -n "$(git for-each-ref --count=1 --contains HEAD refs/heads refs/remotes refs/tags)" ] || echo "$displaypath"')
+[[ -z $orphaned ]] || die "Submodule $orphaned has commits no branch or tag has: put them on a branch first"
 
 # File $2 of the working tree has exactly its content in commit $1.
 same() {
@@ -119,7 +125,7 @@ if [[ -n $backup ]]; then
     git branch "$backup" "$old"
     log "$upstream got rewritten, $branch is reset to it, the old one kept as $backup"
 fi
-git checkout "${force[@]}" -B "$branch" "$upstream"
+git checkout --no-recurse-submodules "${force[@]}" -B "$branch" "$upstream"
 [[ ${#leftovers[@]} -eq 0 ]] || rm -f -- "${leftovers[@]}"
 git submodule update --init --recursive
 git status --short --branch

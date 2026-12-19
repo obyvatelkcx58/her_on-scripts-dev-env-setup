@@ -674,6 +674,41 @@ lfs_sync_repos() {
     assert_equal "$(git log -1 --format=%s "$(git for-each-ref --format='%(refname)' refs/heads/backup/)")" old
 }
 
+@test "git-sync-branch.sh: keeps uncommitted edits in submodules, even with submodule.recurse" {
+    repo child
+    repo super
+    git -C super submodule add -q "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q --recurse-submodules super work
+    commit super v2
+    cd work || return
+    git config submodule.recurse true
+    echo v2 > file # identical to the upstream's, so the checkout gets forced
+    echo mine >> child/file
+
+    run "$SCRIPTS/git-sync-branch.sh"
+    assert_success
+    assert_equal "$(git rev-parse HEAD)" "$(git rev-parse origin/master)"
+    assert_equal "$(tail -n 1 child/file)" mine
+}
+
+@test "git-sync-branch.sh: refuses when a submodule has commits no branch or tag has" {
+    repo child
+    repo super
+    git -C super submodule add -q "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q --recurse-submodules super work
+    cd work || return
+    commit child mine
+    local mine
+    mine=$(git -C child rev-parse HEAD)
+
+    run "$SCRIPTS/git-sync-branch.sh"
+    assert_failure 1
+    assert_output --partial "Submodule child has commits no branch or tag has"
+    assert_equal "$(git -C child rev-parse HEAD)" "$mine"
+}
+
 @test "git-sync-branch.sh: rejects unknown options" {
     run "$SCRIPTS/git-sync-branch.sh" --bogus
     assert_failure
