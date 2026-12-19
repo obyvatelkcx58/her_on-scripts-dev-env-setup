@@ -26,6 +26,7 @@ Contribution rules and project workflow notes live in [CONTRIBUTING.md](CONTRIBU
 | `scripts/git/git-lfs-force-push.sh`   | **DEV**       | Pushes LFS objects first (retried, already uploaded ones are skipped), then the branch, over HTTP/1.1. Refuses LFS objects bigger than `SPLIT_SIZE`. |
 | `scripts/git/git-lfs-join-big.sh`     | **DEV \| CI** | Rebuilds files split by `git-lfs-split-big.sh` from `<file>.part-NN` and verifies them against `<file>.sha256`. Meant for post-checkout/merge hooks. |
 | `scripts/git/git-lfs-split-big.sh`    | **DEV**       | Splits files bigger than `SPLIT_SIZE` (default 1G) into LFS-tracked `<file>.part-NN` + `<file>.sha256`, ignores the original and stages the result.  |
+| `scripts/git/git-lfs-sync.sh`         | **DEV**       | Fast-forwards a branch without the LFS files of older commits, then runs `git lfs pull`. Cleans up checkouts stopped by a missing LFS object.        |
 | `scripts/git/git-remove-submodule.sh` | **DEV**       | Fully removes a git submodule (deinit, `.gitmodules`, `.git/modules`), commits the removal and pushes the current branch with `--force-with-lease`.  |
 | `scripts/git/git-repos-status.sh`     | **DEV**       | Prints branch and uncommitted/unpushed changes (files, commits ahead/behind) of each git repo directly under a folder, optionally fetched first.     |
 | `scripts/git/git-sync-submodules.sh`  | **DEV \| CI** | Recursively checks out every submodule on the `branch` configured in `.gitmodules` and pulls it. Submodules pinned via `tag` are left untouched.     |

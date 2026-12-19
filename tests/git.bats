@@ -545,3 +545,90 @@ identity() {
     assert_failure
     assert_output --partial "give --name and --email"
 }
+
+# origin.git: master = base, then 'missing' whose LFS object never reached it (pushed with
+# --no-verify), then 'fixed'. clone: master still at 'missing', HEAD on branch fix = origin/master.
+lfs_sync_repos() {
+    git init -q --bare origin.git
+    git init -q author
+    git -C author lfs install --local > /dev/null
+    git -C author lfs track '*.bin' > /dev/null
+    git -C author remote add origin "$PWD/origin.git"
+    echo a1 > author/a.txt
+    echo v1 > author/big.bin
+    git -C author add -A
+    git -C author commit -q -m base
+    git -C author push -q origin master 2> /dev/null
+    echo a2 > author/a.txt
+    echo v2 > author/big.bin
+    git -C author commit -q -am missing
+    git -C author push -q --no-verify origin master 2> /dev/null
+    GIT_LFS_SKIP_SMUDGE=1 git clone -q origin.git clone
+    git -C clone lfs install --local > /dev/null
+    git -C clone checkout -q -b fix
+    echo a3 > clone/a.txt
+    echo v3 > clone/big.bin
+    git -C clone commit -q -am fixed
+    git -C clone push -q origin fix:master 2> /dev/null
+    git -C clone fetch -q origin
+}
+
+@test "git-lfs-sync.sh: gets out of a checkout that a missing LFS object stopped halfway" {
+    lfs_sync_repos
+    cd clone || return
+    run git checkout master
+    assert_failure
+    assert_output --partial "smudge filter lfs failed"
+
+    run "$SCRIPTS/git-lfs-sync.sh" master
+    assert_success
+    assert_equal "$(git symbolic-ref --short HEAD)" master
+    assert_equal "$(git rev-parse HEAD)" "$(git rev-parse origin/master)"
+    assert_equal "$(cat big.bin)" v3
+    assert_equal "$(git status --porcelain)" ""
+}
+
+@test "git-lfs-sync.sh: refuses a local edit, also when run from a subdirectory, and changes nothing" {
+    lfs_sync_repos
+    mkdir clone/docs
+    cd clone/docs || return
+    echo mine >> ../a.txt
+
+    run "$SCRIPTS/git-lfs-sync.sh" master
+    assert_failure 1
+    assert_output --partial "Local change in a.txt"
+    assert_equal "$(git symbolic-ref --short HEAD)" fix
+    assert_equal "$(tail -n 1 ../a.txt)" mine
+}
+
+@test "git-lfs-sync.sh: refuses commits the upstream lacks, even behind a tag of the same name" {
+    lfs_sync_repos
+    cd clone || return
+    GIT_LFS_SKIP_SMUDGE=1 git checkout -q master
+    commit . local
+    git tag master origin/master
+    GIT_LFS_SKIP_SMUDGE=1 git checkout -q fix
+
+    run "$SCRIPTS/git-lfs-sync.sh" master
+    assert_failure 1
+    assert_output --partial "master has commits that"
+    assert_equal "$(git log -1 --format=%s refs/heads/master)" local
+}
+
+@test "git-lfs-sync.sh: refuses to leave commits of a detached HEAD behind" {
+    lfs_sync_repos
+    cd clone || return
+    git checkout -q --detach
+    commit . detached
+
+    run "$SCRIPTS/git-lfs-sync.sh" master
+    assert_failure 1
+    assert_output --partial "detached HEAD has commits"
+    assert_equal "$(git log -1 --format=%s HEAD)" detached
+}
+
+@test "git-lfs-sync.sh: rejects unknown options" {
+    run "$SCRIPTS/git-lfs-sync.sh" --bogus
+    assert_failure
+    assert_output --partial "Unknown option: --bogus"
+}

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-19
+
+### Added
+
+- `git-lfs-sync.sh`: switches to a branch and fast-forwards it to its upstream without downloading the LFS files of the commits in between, then downloads those of the result only. A commit whose LFS object never reached the server therefore no longer stops the checkout or the pull. It also cleans up after a checkout which such an object stopped halfway, overwriting only files identical to the branch or its upstream, and refuses whenever local work could be lost.
+
 ## [1.1.2] - 2026-12-13
 
 ### Changed
