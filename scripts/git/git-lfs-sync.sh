@@ -70,7 +70,19 @@ git diff --cached --quiet --ignore-submodules HEAD -- || die "Staged changes: co
 
 # File $2 of the working tree has exactly its content in commit $1.
 same() {
-    [[ $(git hash-object -- "$2" 2> /dev/null) == "$(git rev-parse --verify --quiet "$1:$2")" ]]
+    local hash
+    hash=$(git hash-object -- "$2" 2> /dev/null) || return 1
+    [[ $hash == "$(git rev-parse --verify --quiet "$1:$2")" ]]
+}
+
+# A parent directory of $1 is a file in the upstream, so the checkout would delete $1.
+under_upstream_file() {
+    local dir=$1
+    while [[ $dir == */* ]]; do
+        dir=${dir%/*}
+        [[ $(git cat-file -t "$upstream:$dir" 2> /dev/null) != blob ]] || return 0
+    done
+    return 1
 }
 
 force=()
@@ -81,6 +93,7 @@ while IFS= read -r -d '' path; do
     force=(--force)
 done < <(git diff -z --name-only --ignore-submodules HEAD --)
 while IFS= read -r -d '' path; do
+    ! under_upstream_file "$path" || die "Untracked $path is in the way: move it first"
     if git cat-file -e "$upstream:$path" 2> /dev/null; then # in the way of the checkout
         same "$old" "$path" || same "$upstream" "$path" || die "Untracked $path is in the way: move it first"
         force=(--force)

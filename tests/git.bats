@@ -627,6 +627,34 @@ lfs_sync_repos() {
     assert_equal "$(git log -1 --format=%s HEAD)" detached
 }
 
+@test "git-lfs-sync.sh: keeps unreadable untracked files and dangling symlinks" {
+    lfs_sync_repos
+    cd clone || return
+    echo secret > unreadable
+    chmod 000 unreadable
+    ln -s nowhere dangling
+
+    run "$SCRIPTS/git-lfs-sync.sh" master
+    assert_success
+    assert [ -e unreadable ]
+    assert [ -L dangling ]
+}
+
+@test "git-lfs-sync.sh: refuses an untracked directory where the upstream has a file" {
+    lfs_sync_repos
+    cd clone || return
+    commit . upstream-only
+    git push -q origin fix:master 2> /dev/null
+    git reset -q --hard HEAD~1
+    mkdir file
+    echo mine > file/keep
+
+    run "$SCRIPTS/git-lfs-sync.sh" master
+    assert_failure 1
+    assert_output --partial "Untracked file/keep is in the way"
+    assert_equal "$(cat file/keep)" mine
+}
+
 @test "git-lfs-sync.sh: rejects unknown options" {
     run "$SCRIPTS/git-lfs-sync.sh" --bogus
     assert_failure
