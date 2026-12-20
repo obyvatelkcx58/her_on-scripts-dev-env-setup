@@ -56,6 +56,10 @@ branch=${1:-}
 if [[ -z $branch ]]; then
     branch=$(git symbolic-ref --quiet --short HEAD) || die "Detached HEAD: give the branch name as the argument"
 fi
+
+# Disable rebase for git pull, so it does not try to rebase the branch onto its upstream when it is reset to it.
+git config pull.rebase false
+
 remote=$(git config --get "branch.$branch.remote" || echo origin)
 git fetch --quiet "$remote"
 upstream=$(git rev-parse --symbolic-full-name "$branch@{upstream}" 2> /dev/null || echo "refs/remotes/$remote/$branch")
