@@ -28,6 +28,7 @@ Contribution rules and project workflow notes live in [CONTRIBUTING.md](CONTRIBU
 | `scripts/git/git-lfs-split-big.sh`    | **DEV**       | Splits files bigger than `SPLIT_SIZE` (default 1G) into LFS-tracked `<file>.part-NN` + `<file>.sha256`, ignores the original and stages the result.  |
 | `scripts/git/git-lfs-sync.sh`         | **DEV**       | `git-sync-branch.sh` without LFS downloads on the way, then `git lfs pull` (submodules too): an LFS object missing in an older commit can't stop it. |
 | `scripts/git/git-remove-submodule.sh` | **DEV**       | Fully removes a git submodule (deinit, `.gitmodules`, `.git/modules`), commits the removal and pushes the current branch with `--force-with-lease`.  |
+| `scripts/git/git-rename-submodule.sh` | **DEV**       | Moves a submodule to another path and renames it to match (`.gitmodules`, `.git/config`, `.git/modules`), nested ones kept. Staged, not committed.   |
 | `scripts/git/git-repos-status.sh`     | **DEV**       | Prints branch and uncommitted/unpushed changes (files, commits ahead/behind) of each git repo directly under a folder, optionally fetched first.     |
 | `scripts/git/git-sync-branch.sh`      | **DEV**       | Brings a branch to its upstream where checkout/pull gets stuck: follows a rewritten history (old kept as backup), cleans up interrupted checkouts.   |
 | `scripts/git/git-sync-submodules.sh`  | **DEV \| CI** | Recursively checks out every submodule on the `branch` configured in `.gitmodules` and pulls it. Submodules pinned via `tag` are left untouched.     |
@@ -44,7 +45,7 @@ Runtime deps:
 - git
 - git-lfs (`git-lfs-*.sh` only)
 - openssh-client (`git-dir-identity.sh` only)
-- GNU coreutils (`git-lfs-*.sh` rely on `numfmt`, `split`, `sha256sum` and `stat -c`)
+- GNU coreutils (`git-lfs-*.sh` rely on `numfmt`, `split`, `sha256sum` and `stat -c`, `git-rename-submodule.sh` on `realpath --relative-to`)
 - dos2unix (`perms.sh` only)
 - python3 3.11+ and git-cliff (`git-changelog.py` only)
 - optional: shellcheck
@@ -68,6 +69,10 @@ Examples:
 # check out the submodules (recursively) at the recorded commits; one gone from its remote
 # (history rewritten) is replaced by its branch tip with a warning instead of failing
 ./scripts/git/git-init-submodules.sh --depth 1 -- third_party/foo
+
+# move a submodule to another folder, under another name if wanted; staged like git mv does,
+# nothing is committed or pushed
+./scripts/git/git-rename-submodule.sh . third_party/foo deps/bar
 
 # remove submodule and push the change (be aware it pushes!)
 ./scripts/git/git-remove-submodule.sh . third_party/foo

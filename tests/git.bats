@@ -322,6 +322,146 @@ rewrite() {
     assert_line --partial "Not a submodule"
 }
 
+@test "git-rename-submodule.sh: moves a submodule under another name, keeps nested submodules and local work" {
+    repo leaf
+    repo child
+    repo super
+    git -C child submodule add -q -b master "$PWD/leaf" leaf
+    git -C child commit -q -m "add leaf"
+    git -C super submodule add -q -b master "$PWD/child" third_party/child
+    git -C super commit -q -m "add child"
+    git clone -q --recurse-submodules super work
+    echo mine >> work/third_party/child/leaf/file
+
+    run "$SCRIPTS/git-rename-submodule.sh" work third_party/child deps/tools/kid
+    assert_success
+    assert [ ! -e work/third_party ]
+    assert [ ! -e work/.git/modules/third_party ]
+    assert_equal "$(git -C work config -f .gitmodules --get-regexp '^submodule\.')" \
+        "$(printf 'submodule.deps/tools/kid.%s\n' 'path deps/tools/kid' "url $PWD/child" \
+            'branch master')"
+    assert_equal "$(git -C work config --get submodule.deps/tools/kid.url)" "$PWD/child"
+    assert_equal "$(git -C work diff --cached --name-status)" \
+        "$(printf '%s\t%s\n' M .gitmodules R100 $'third_party/child\tdeps/tools/kid')"
+    assert_equal "$(git -C work rev-parse HEAD)" "$(git -C super rev-parse HEAD)"
+    assert_equal "$(git -C work/deps/tools/kid rev-parse --show-toplevel)" \
+        "$(realpath work/deps/tools/kid)"
+    assert_equal "$(git -C work/deps/tools/kid/leaf rev-parse --show-toplevel)" \
+        "$(realpath work/deps/tools/kid/leaf)"
+    assert_equal "$(git -C work/deps/tools/kid/leaf rev-parse HEAD)" "$(git -C leaf rev-parse HEAD)"
+    assert_equal "$(tail -n 1 work/deps/tools/kid/leaf/file)" mine
+
+    # Once committed, git has nothing to clone or check out again and the submodule still syncs.
+    git -C work/deps/tools/kid/leaf checkout -q -- file
+    git -C work commit -q -m "rename child"
+    run git -C work submodule update --init --recursive
+    assert_success
+    assert_output ""
+    commit child v2
+    run "$SCRIPTS/git-sync-submodules.sh" work
+    assert_success
+    assert_equal "$(git -C work/deps/tools/kid rev-parse HEAD)" "$(git -C child rev-parse HEAD)"
+
+    run "$SCRIPTS/git-rename-submodule.sh" work deps/tools/kid deps/tools/kid
+    assert_success
+    assert_line --partial "Nothing to do"
+}
+
+@test "git-rename-submodule.sh: takes a name or a path, also of a submodule which is not checked out" {
+    repo child
+    repo super
+    git -C super submodule add -q --name lib "$PWD/child" third_party/child
+    git -C super commit -q -m "add child"
+    git clone -q super work
+
+    run "$SCRIPTS/git-rename-submodule.sh" work lib vendor/child
+    assert_success
+    assert_equal "$(git -C work config -f .gitmodules --get-regexp '^submodule\..*\.path$')" \
+        "submodule.vendor/child.path vendor/child"
+    git -C work submodule update -q --init
+    assert [ -f work/vendor/child/file ]
+    assert [ -d work/.git/modules/vendor/child ]
+
+    run "$SCRIPTS/git-rename-submodule.sh" work ./vendor/child/ libs/kid
+    assert_success
+    assert [ ! -e work/vendor ]
+    assert [ -d work/.git/modules/libs/kid ]
+    assert_equal "$(git -C work/libs/kid rev-parse --show-toplevel)" "$(realpath work/libs/kid)"
+    assert_equal "$(git -C work submodule status)" \
+        " $(git -C child rev-parse HEAD) libs/kid (heads/master)"
+}
+
+@test "git-rename-submodule.sh: renames the submodule it is run from" {
+    repo child
+    repo super
+    git -C super submodule add -q "$PWD/child" child
+    git -C super commit -q -m "add child"
+    git clone -q --recurse-submodules super work
+    cp "$SCRIPTS/git-rename-submodule.sh" work/child/rename.sh
+
+    run work/child/rename.sh work child deps/kid
+    assert_success
+    assert_line "== DONE"
+    assert [ -x work/deps/kid/rename.sh ]
+    assert_equal "$(git -C work/deps/kid status --porcelain)" "?? rename.sh"
+}
+
+@test "git-rename-submodule.sh: rejects unknown options and what cannot be renamed, changing nothing" {
+    run "$SCRIPTS/git-rename-submodule.sh" --bogus
+    assert_failure
+    assert_line --partial "Unknown option: --bogus"
+
+    repo child
+    repo other
+    repo super
+    git -C super submodule add -q "$PWD/child" child
+    git -C super submodule add -q "$PWD/other" other
+    git -C super commit -q -m "add submodules"
+    git clone -q --recurse-submodules super work
+    echo taken > work/taken
+    mkdir -p work/.git/modules/left/behind
+
+    run "$SCRIPTS/git-rename-submodule.sh" work child
+    assert_failure
+    assert_line --partial "Expected <repo-root> <submodule> <new-path>"
+
+    run "$SCRIPTS/git-rename-submodule.sh" work missing deps/kid
+    assert_failure
+    assert_line --partial "Not a submodule"
+
+    run "$SCRIPTS/git-rename-submodule.sh" work child deps/../kid
+    assert_failure
+    assert_line --partial "relative to the repository root"
+
+    run "$SCRIPTS/git-rename-submodule.sh" work child taken
+    assert_failure
+    assert_line --partial "Already exists: taken"
+
+    run "$SCRIPTS/git-rename-submodule.sh" work child other/kid
+    assert_failure
+    assert_line --partial "other/kid collides with the submodule other"
+
+    run "$SCRIPTS/git-rename-submodule.sh" work child child/kid
+    assert_failure
+    assert_line --partial "are inside one another"
+
+    run "$SCRIPTS/git-rename-submodule.sh" work child left/behind
+    assert_failure
+    assert_line --partial "knows a submodule named left/behind already"
+
+    echo "# note" >> work/.gitmodules
+    run "$SCRIPTS/git-rename-submodule.sh" work child deps/kid
+    assert_failure
+    assert_line --partial ".gitmodules has unstaged changes"
+    git -C work checkout -q -- .gitmodules
+
+    assert_equal "$(git -C work status --porcelain)" "?? taken"
+    assert [ ! -e work/deps ]
+    assert_equal "$(git -C work submodule status)" \
+        "$(printf ' %s %s (heads/master)\n' "$(git -C child rev-parse HEAD)" child \
+            "$(git -C other rev-parse HEAD)" other)"
+}
+
 @test "git-lfs-*-big.sh: split stages LFS parts that join rebuilds the original from" {
     lfs_repo
     cd repo || return
