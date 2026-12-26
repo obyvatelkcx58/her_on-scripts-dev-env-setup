@@ -35,8 +35,12 @@ trap 'rm -f "$log"' EXIT
     { echo "error: 'git lfs push --dry-run $remote $src' failed" >&2; exit 1; }
 limit=$(numfmt --from=iec "$SPLIT_SIZE")
 media=$(git lfs env 2>/dev/null | sed -n 's/^LocalMediaDir=//p')
+# --dry-run lists every empty file, LFS-tracked or not, as the object of no content, which git-lfs
+# neither stores nor uploads.
+empty_oid=$(sha256sum </dev/null | cut -d' ' -f1)
 big=() missing=() count=0 total=0
 while read -r _ oid _ path; do
+    [[ $oid == "$empty_oid" ]] && continue
     obj=$media/${oid:0:2}/${oid:2:2}/$oid
     [[ -f $obj ]] || { missing+=("$path"); continue; }
     size=$(stat -c %s "$obj")

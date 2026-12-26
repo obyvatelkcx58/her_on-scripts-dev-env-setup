@@ -506,6 +506,24 @@ rewrite() {
     assert [ ! -e big.txt.part-00 ]
 }
 
+@test "git-lfs-force-push.sh: an empty file in the pushed history is not a missing LFS object" {
+    git init -q --bare origin.git
+    git init -q repo
+    cd repo || return
+    git lfs install --local > /dev/null
+    git lfs track '*.bin' > /dev/null
+    git remote add origin "$BATS_TEST_TMPDIR/origin.git"
+    echo v1 > big.bin
+    touch .gitkeep
+    git add -A
+    git commit -q -m init
+
+    run "$SCRIPTS/git-lfs-force-push.sh"
+    assert_success
+    assert_line --partial "LFS: 1 file(s)"
+    assert_equal "$(git -C ../origin.git rev-parse master)" "$(git rev-parse HEAD)"
+}
+
 @test "git-changelog.py: lists changes under the release containing them, notes under the next one" {
     command -v git-cliff > /dev/null || skip "git-cliff is not installed"
     git init -q repo

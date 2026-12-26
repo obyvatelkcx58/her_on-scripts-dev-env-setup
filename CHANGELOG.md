@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-12-26
+
+### Fixed
+
+- `git-lfs-force-push.sh` no longer stops with "LFS content missing locally" when the pushed history has an empty file (e.g. `.gitkeep`), LFS-tracked or not: git-lfs lists such a file among the objects to push, but never stores or uploads it.
+
 ## [1.4.0] - 2026-12-21
 
 ### Added
