@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.2] - 2026-12-31
+
+### Fixed
+
+- `make-help.sh` no longer prints lines one column wider than the terminal, which wrapped a full line a second time, and leaves no blank at the end of a wrapped line. `COLUMNS`, when set, overrides the width of the terminal.
+- `make-help.sh` sorts by the target name alone, byte by byte: the order no longer depends on the locale, nor on what follows the name in the makefile (`aaa` now comes before `aaa-b` whatever their prerequisites).
+
 ## [1.4.1] - 2026-12-26
 
 ### Fixed

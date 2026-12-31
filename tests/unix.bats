@@ -6,6 +6,47 @@ setup() {
 
     PERMS="$BATS_TEST_DIRNAME/../scripts/unix/perms.sh"
     WRAP_STDERR="$BATS_TEST_DIRNAME/../scripts/unix/wrap-stderr.sh"
+    MAKE_HELP="$BATS_TEST_DIRNAME/../scripts/unix/make-help.sh"
+}
+
+@test "make-help.sh: lists the documented targets sorted by name, in any locale" {
+    cd "$BATS_TEST_TMPDIR" || return
+    printf '%s\n' \
+        'zeta: iso ## Last' \
+        'iso-yocto: deps ## One flavour' \
+        'iso: ## Every flavour' \
+        'B: ## Upper case' \
+        'a_b: ## Underscore' \
+        'a-b: ## Dash' \
+        '.PHONY: iso' \
+        'undocumented: iso' > Makefile
+
+    local expected=$'Available commands in sorted order:\nB\na-b\na_b\niso\niso-yocto\nzeta'
+    local locale
+    for locale in C C.UTF-8 en_US.UTF-8; do
+        LC_ALL=$locale run bash -c '"$1" 2> /dev/null | awk "NR == 1 { print; next } { print \$1 }"' _ "$MAKE_HELP"
+        assert_success
+        assert_output "$expected"
+    done
+}
+
+@test "make-help.sh: no line is wider than the terminal, wrapped lines start below the description" {
+    cd "$BATS_TEST_TMPDIR" || return
+    printf '%s\n' \
+        'build: ## Build the thing, which takes a while, and then a second sentence that is here to be wrapped, and a third one' \
+        'clean: ## Remove it' > other.mk
+
+    COLUMNS=80 run "$MAKE_HELP" other.mk
+    assert_success
+    assert_line --index 1 "build                          Build the thing, which takes a while, and then a"
+    assert_line --index 2 "                               second sentence that is here to be wrapped, and"
+    assert_line --index 3 "                               a third one"
+    assert_line --index 4 "clean                          Remove it"
+    local line
+    for line in "${lines[@]}"; do
+        assert [ "${#line}" -le 80 ]
+        refute_regex "$line" ' $'
+    done
 }
 
 @test "perms.sh: fixes scripts but leaves submodules and nested repositories untouched" {
